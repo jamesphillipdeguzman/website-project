@@ -147,23 +147,85 @@ document.addEventListener("DOMContentLoaded", () => {
   const reviewForm = document.querySelector("#review-form");
   const reviewBtn = document.querySelector("#review-btn");
   const submitDisplay = document.querySelector("#submit-count");
+  const ratingLabelEl = document.querySelector("#rating-label");
+  const dateInput = document.querySelector("#date-installed");
   let activePortfolios = [...portfolios];
 
-  // Fetch real-time portfolio list if available, or fall back to static list
+  const RATING_LABELS = {
+    1: "Poor",
+    2: "Fair",
+    3: "Good",
+    4: "Very Good",
+    5: "Exceptional",
+  };
+  const touchedFields = new Set();
+  let hasSubmitted = false;
+
+  function setSubmitButtonState(disabled, label) {
+    if (!reviewBtn) return;
+    reviewBtn.disabled = disabled;
+    if (label) {
+      if (reviewBtn.tagName === "INPUT") reviewBtn.value = label;
+      else reviewBtn.textContent = label;
+    }
+  }
+
+  function optimizePreviewImage(url) {
+    if (!url || typeof url !== "string") return "/images/project-images/portfolio-1.webp";
+    if (url.includes("res.cloudinary.com") && url.includes("/image/upload/")) {
+      if (!url.includes("/f_auto") && !url.includes("/q_auto")) {
+        return url.replace("/image/upload/", "/image/upload/f_auto,q_auto,w_800,c_limit/");
+      }
+    }
+    return url;
+  }
+
+  function getTodayLocalISO() {
+    const now = new Date();
+    const y = now.getFullYear();
+    const m = String(now.getMonth() + 1).padStart(2, "0");
+    const d = String(now.getDate()).padStart(2, "0");
+    return `${y}-${m}-${d}`;
+  }
+
+  // Auto-populate Date field with today's date (YYYY-MM-DD)
+  if (dateInput && !dateInput.value) {
+    dateInput.value = getTodayLocalISO();
+  }
+
+  function mapPortfolioItems(data) {
+    return data.map((item) => ({
+      id: item.id,
+      pTitle: item.title || item.pTitle,
+      title: item.title || item.pTitle,
+      category: item.category || "PROJECT",
+      sourceImg: item.image_url || item.sourceImg,
+      imageURL: item.project_link || item.live_url || item.imageURL,
+      description: item.description,
+    }));
+  }
+
+  // Fetch real-time portfolio list if available, using localStorage cache first
   async function loadPortfolioData() {
     try {
-      const res = await fetch("/api/portfolios");
+      const cachedRaw = localStorage.getItem("portfolio_cache_v1");
+      if (cachedRaw) {
+        const parsed = JSON.parse(cachedRaw);
+        if (parsed && Array.isArray(parsed.data) && parsed.data.length > 0) {
+          activePortfolios = mapPortfolioItems(parsed.data);
+          populateDropdown();
+        }
+      }
+    } catch {
+      // Ignore cache read error
+    }
+
+    try {
+      const res = await fetch("/api/get-portfolios");
       if (res.ok) {
         const data = await res.json();
         if (Array.isArray(data) && data.length > 0) {
-          activePortfolios = data.map((item) => ({
-            id: item.id,
-            pTitle: item.title || item.pTitle,
-            title: item.title || item.pTitle,
-            sourceImg: item.image_url || item.sourceImg,
-            imageURL: item.project_link || item.imageURL,
-            description: item.description,
-          }));
+          activePortfolios = mapPortfolioItems(data);
         }
       }
     } catch (err) {
@@ -172,62 +234,62 @@ document.addEventListener("DOMContentLoaded", () => {
     populateDropdown();
   }
 
-  // Populate the dropdown list with portfolio values
+  // Populate the dropdown list with portfolio values (preserving selection)
   function populateDropdown() {
     if (!dynamicPortfolio) return;
+    const prevValue = dynamicPortfolio.value;
+    dynamicPortfolio.dataset.reviewBound = "true";
     dynamicPortfolio.innerHTML =
-      '<option value="" disabled selected>Select a portfolio...</option>';
+      `<option value="" disabled ${prevValue ? "" : "selected"}>Select a portfolio...</option>`;
     activePortfolios.forEach((portfolio) => {
       const option = document.createElement("option");
       option.value = portfolio.id;
       option.textContent = portfolio.pTitle || portfolio.title;
       dynamicPortfolio.appendChild(option);
     });
+    if (prevValue && activePortfolios.some((p) => String(p.id) === String(prevValue))) {
+      dynamicPortfolio.value = prevValue;
+    }
   }
 
-  // Render selected portfolio preview card beneath or beside the dropdown
+  // Render selected portfolio preview card in the left sidebar
   function renderSelectedPortfolioPreview(selectedItem) {
-    let displayContainer = document.getElementById("portfolio-display");
-    if (!displayContainer && dynamicPortfolio) {
-      displayContainer = document.createElement("div");
-      displayContainer.id = "portfolio-display";
-      displayContainer.className = "portfolio-preview-container";
-      dynamicPortfolio.parentNode.insertBefore(
-        displayContainer,
-        document.querySelector(".stars-rating") || dynamicPortfolio.nextSibling
-      );
-    }
-
+    const displayContainer = document.getElementById("portfolio-display");
     if (!displayContainer) return;
 
     if (!selectedItem) {
-      displayContainer.style.display = "none";
-      displayContainer.innerHTML = "";
       return;
     }
 
     const title = selectedItem.pTitle || selectedItem.title || "Portfolio Project";
+    const category = selectedItem.category || "PROJECT";
     const desc =
       selectedItem.description ||
       "Explore this modern web project showcase and review its design and usability.";
-    const imgUrl =
+    const imgUrl = optimizePreviewImage(
       selectedItem.sourceImg ||
-      selectedItem.image_url ||
-      "/images/project-images/portfolio-1.webp";
+        selectedItem.image_url ||
+        "/images/project-images/portfolio-1.webp"
+    );
     const link =
       selectedItem.imageURL || selectedItem.project_link || "#";
 
     displayContainer.style.display = "block";
     displayContainer.innerHTML = `
-      <div class="portfolio-preview-card" style="margin: 1.25rem 0; padding: 1.25rem; background: rgba(15, 23, 42, 0.75); border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 1rem; backdrop-filter: blur(12px); box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.4);">
-        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.75rem;">
-          <h4 style="margin: 0; color: #ffffff; font-size: 1.15rem; font-weight: 700; font-family: var(--aether-font-display, inherit);">${title}</h4>
-          ${link && link !== "#" ? `<a href="${link}" target="_blank" rel="noopener noreferrer" style="color: #38bdf8; font-size: 0.82rem; font-weight: 600; text-decoration: none; display: inline-flex; align-items: center; gap: 4px;">Live Preview ↗</a>` : ""}
+      <div class="review-preview-card">
+        <div class="review-preview-media">
+          <img src="${imgUrl}" alt="${title}" loading="eager" decoding="async" onerror="this.style.display='none'" />
         </div>
-        <div style="position: relative; border-radius: 0.75rem; overflow: hidden; margin-bottom: 0.75rem; aspect-ratio: 16/9; max-height: 220px; background: #070a13;">
-          <img src="${imgUrl}" alt="${title}" style="width: 100%; height: 100%; object-fit: cover; display: block;" onerror="this.style.display='none'" />
+        <div class="review-preview-meta">
+          <span class="category-tag">${category}</span>
         </div>
-        <p style="margin: 0; color: #cbd5e1; font-size: 0.88rem; line-height: 1.55;">${desc}</p>
+        <h4>${title}</h4>
+        <p>${desc}</p>
+        ${
+          link && link !== "#"
+            ? `<a href="${link}" target="_blank" rel="noopener noreferrer" class="review-preview-link">Live Preview ↗</a>`
+            : ""
+        }
       </div>
     `;
   }
@@ -241,26 +303,25 @@ document.addEventListener("DOMContentLoaded", () => {
     localStorage.setItem("submit-ls", numSubmit);
   }
 
-  if (reviewBtn) {
-    reviewBtn.disabled = true;
-  }
-
-  function checkFormValidity() {
+  function checkFormValidity(showAll = false) {
     const portfolioSelected = dynamicPortfolio && dynamicPortfolio.value !== "";
     const selectedStar =
       document.querySelector('input[name="rating"]:checked') ||
       document.querySelector('input[name="stars"]:checked');
     const starsSelected = selectedStar !== null && selectedStar.value !== "";
-    const dateInput = document.querySelector("#date-installed");
     const dateSelected = dateInput && dateInput.value !== "";
 
-    if (reviewBtn) {
-      reviewBtn.disabled = !(portfolioSelected && starsSelected && dateSelected);
+    if (showAll || hasSubmitted || touchedFields.has("select")) {
+      checkFormEntry("select", portfolioSelected ? "present" : "missing");
+    }
+    if (showAll || hasSubmitted || touchedFields.has("radio")) {
+      checkFormEntry("radio", starsSelected ? "present" : "missing");
+    }
+    if (showAll || hasSubmitted || touchedFields.has("date")) {
+      checkFormEntry("date", dateSelected ? "present" : "missing");
     }
 
-    checkFormEntry("select", portfolioSelected ? "present" : "missing");
-    checkFormEntry("radio", starsSelected ? "present" : "missing");
-    checkFormEntry("date", dateSelected ? "present" : "missing");
+    return Boolean(portfolioSelected && starsSelected && dateSelected);
   }
 
   function checkFormEntry(field, status) {
@@ -288,9 +349,22 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   }
 
+  function updateRatingLabel(value, isPreview = false) {
+    if (!ratingLabelEl) return;
+    const text = RATING_LABELS[Number(value)];
+    if (text) {
+      ratingLabelEl.textContent = `${value}/5 · ${text}`;
+      ratingLabelEl.classList.add("has-rating");
+    } else if (!isPreview) {
+      ratingLabelEl.textContent = "Select a rating";
+      ratingLabelEl.classList.remove("has-rating");
+    }
+  }
+
   // Explicit star rating synchronizer
   function syncStarRating(value) {
     if (!value) return;
+    touchedFields.add("radio");
 
     // 1. Sync radio button checked state
     const radio =
@@ -309,19 +383,23 @@ document.addEventListener("DOMContentLoaded", () => {
       hiddenInput.value = value;
     }
 
-    // 3. Clear the red star rating error message dynamically
+    // 3. Update dynamic rating label
+    updateRatingLabel(value);
+
+    // 4. Clear the red star rating error message dynamically
     const radioError = document.querySelector("#radio-error-message");
     if (radioError) {
       radioError.innerHTML = "";
     }
 
-    // 4. Update form validity
+    // 5. Update form validity
     checkFormValidity();
   }
 
   // Attach change listener to dropdown to load preview
   if (dynamicPortfolio) {
     dynamicPortfolio.addEventListener("change", () => {
+      touchedFields.add("select");
       const selectedId = dynamicPortfolio.value;
       const found = activePortfolios.find(
         (p) =>
@@ -332,13 +410,25 @@ document.addEventListener("DOMContentLoaded", () => {
       renderSelectedPortfolioPreview(found);
       checkFormValidity();
     });
+    dynamicPortfolio.addEventListener("blur", () => {
+      touchedFields.add("select");
+      checkFormValidity();
+    });
   }
 
-  // Attach click listeners to star rating labels
+  // Attach click and hover listeners to star rating labels
   document.querySelectorAll(".stars-rating label").forEach((label) => {
+    const forId = label.getAttribute("for");
+    const targetRadio = forId ? document.getElementById(forId) : null;
+
+    label.addEventListener("mouseenter", () => {
+      if (targetRadio) updateRatingLabel(targetRadio.value, true);
+    });
+    label.addEventListener("mouseleave", () => {
+      const checked = document.querySelector('input[name="rating"]:checked');
+      updateRatingLabel(checked ? checked.value : null);
+    });
     label.addEventListener("click", () => {
-      const forId = label.getAttribute("for");
-      const targetRadio = document.getElementById(forId);
       if (targetRadio) {
         syncStarRating(targetRadio.value);
       }
@@ -353,27 +443,37 @@ document.addEventListener("DOMContentLoaded", () => {
       star.addEventListener("click", () => syncStarRating(star.value));
     });
 
-  const dateInput = document.querySelector("#date-installed");
+  // Sync pill toggle checked state
+  document.querySelectorAll('.feature-pill input[type="checkbox"]').forEach((cb) => {
+    cb.addEventListener("change", () => {
+      cb.closest(".feature-pill")?.classList.toggle("is-checked", cb.checked);
+    });
+  });
+
   if (dateInput) {
-    dateInput.addEventListener("input", checkFormValidity);
-    dateInput.addEventListener("change", checkFormValidity);
+    dateInput.addEventListener("input", () => {
+      touchedFields.add("date");
+      checkFormValidity();
+    });
+    dateInput.addEventListener("change", () => {
+      touchedFields.add("date");
+      checkFormValidity();
+    });
   }
 
   if (reviewForm) {
     reviewForm.addEventListener("submit", async (event) => {
       event.preventDefault();
+      hasSubmitted = true;
 
-      const portfolioSelected = dynamicPortfolio && dynamicPortfolio.value !== "";
+      const isValid = checkFormValidity(true);
+      if (!isValid) {
+        return;
+      }
+
       const selectedStar =
         document.querySelector('input[name="rating"]:checked') ||
         document.querySelector('input[name="stars"]:checked');
-      const starsSelected = selectedStar !== null;
-      const dateSelected = dateInput && dateInput.value !== "";
-
-      if (!portfolioSelected || !starsSelected || !dateSelected) {
-        checkFormValidity();
-        return;
-      }
 
       const nameInput = document.querySelector("#name") || document.querySelector("#fname");
       const commentsInput = document.querySelector("#comments") || document.querySelector("#written-review");
@@ -397,7 +497,7 @@ document.addEventListener("DOMContentLoaded", () => {
         name: authorName,
         portfolioId: dynamicPortfolio ? dynamicPortfolio.value : "",
         portfolioName: portfolioTitle,
-        date: dateInput ? dateInput.value : new Date().toISOString().split("T")[0],
+        date: dateInput ? dateInput.value : getTodayLocalISO(),
         features,
         comments: feedbackText,
       };
@@ -408,10 +508,7 @@ document.addEventListener("DOMContentLoaded", () => {
         errorContainer.style.display = "none";
       }
 
-      if (reviewBtn) {
-        reviewBtn.disabled = true;
-        reviewBtn.value = "Submitting Review...";
-      }
+      setSubmitButtonState(true, "Submitting Review...");
 
       try {
         const res = await fetch("/api/reviews", {
@@ -435,10 +532,7 @@ document.addEventListener("DOMContentLoaded", () => {
             errorContainer.textContent = errMsg;
             errorContainer.style.display = "block";
           }
-          if (reviewBtn) {
-            reviewBtn.disabled = false;
-            reviewBtn.value = "Post a Review";
-          }
+          setSubmitButtonState(false, "Post a Review");
         }
       } catch (err) {
         console.error("Error submitting review:", err);
@@ -447,10 +541,7 @@ document.addEventListener("DOMContentLoaded", () => {
           errorContainer.textContent = errMsg;
           errorContainer.style.display = "block";
         }
-        if (reviewBtn) {
-          reviewBtn.disabled = false;
-          reviewBtn.value = "Post a Review";
-        }
+        setSubmitButtonState(false, "Post a Review");
       }
     });
   }

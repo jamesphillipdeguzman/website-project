@@ -657,22 +657,28 @@ function initPortfolioViewToggle() {
 /* ---------- Dropdown ---------- */
 function renderPortfolioDropdown() {
   const dropdown = document.getElementById("dynamic-product");
-
   const portfolioDisplay = document.getElementById("portfolio-display");
 
   if (!dropdown) return;
 
+  const previousValue = dropdown.value;
   dropdown.innerHTML =
-    `<option disabled selected>Select a portfolio...</option>` +
+    `<option value="" disabled ${previousValue ? "" : "selected"}>Select a portfolio...</option>` +
     portfolios
       .map((p) => `<option value="${p.id}">${p.title}</option>`)
       .join("");
 
-  dropdown.onchange = () => {
-    const p = portfolios.find((x) => String(x.id) === dropdown.value);
-    if (portfolioDisplay) portfolioDisplay.style.display = "block";
-    if (p) loadPortfolioIntoForm(p);
-  };
+  if (previousValue && portfolios.some((p) => String(p.id) === String(previousValue))) {
+    dropdown.value = previousValue;
+  }
+
+  if (!dropdown.dataset.reviewBound) {
+    dropdown.onchange = () => {
+      const p = portfolios.find((x) => String(x.id) === dropdown.value);
+      if (portfolioDisplay) portfolioDisplay.style.display = "block";
+      if (p) loadPortfolioIntoForm(p);
+    };
+  }
 }
 
 /* ---------- Admin Editor ---------- */
