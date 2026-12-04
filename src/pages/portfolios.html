@@ -133,6 +133,40 @@
                     </div>
                 </div>
 
+                <!-- Search & Category Filter Toolbar -->
+                <div class="portfolio-search-toolbar" role="search" aria-label="Filter portfolio projects">
+                    <div class="portfolio-search-box">
+                        <svg class="portfolio-search-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <circle cx="11" cy="11" r="8"></circle>
+                            <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+                        </svg>
+                        <input
+                            type="search"
+                            id="portfolio-search"
+                            class="portfolio-search-input"
+                            placeholder="Search projects by title, description, or category..."
+                            aria-label="Search portfolio projects"
+                            autocomplete="off"
+                        />
+                        <button
+                            type="button"
+                            id="portfolio-search-clear"
+                            class="portfolio-search-clear"
+                            aria-label="Clear search"
+                            title="Clear search (Esc)"
+                            hidden
+                        >&times;</button>
+                        <kbd class="portfolio-search-shortcut" aria-hidden="true">/</kbd>
+                    </div>
+
+                    <div class="portfolio-filter-meta">
+                        <div class="portfolio-category-pills" id="portfolio-category-pills" role="group" aria-label="Filter by category">
+                            <button type="button" class="category-pill active" data-category="all" aria-pressed="true">All</button>
+                        </div>
+                        <span class="portfolio-result-count" id="portfolio-result-count" aria-live="polite"></span>
+                    </div>
+                </div>
+
                 <!-- Hidden for backwards compatibility if needed -->
                 <div class="dropdown-container" style="display: none;">
                     <select id="my-portfolios" aria-label="Select a portfolio">

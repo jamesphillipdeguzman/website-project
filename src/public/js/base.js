@@ -13,6 +13,9 @@ const PORTFOLIO_CACHE_KEY = "portfolio_cache_v1";
 const PORTFOLIO_CACHE_FRESH_MS = 30 * 1000; // Skip redundant re-fetch within 30s
 const PORTFOLIO_CACHE_MAX_AGE_MS = 24 * 60 * 60 * 1000; // 24h max stale cache
 let portfolios = [];
+let portfolioSearchQuery = "";
+let portfolioActiveCategory = "all";
+let portfolioSearchInitialized = false;
 
 function optimizeImageUrl(url) {
   if (!url || typeof url !== "string") return PLACEHOLDER_IMAGE;
@@ -374,10 +377,191 @@ document.addEventListener('click', (e) => {
   }
 });
 
+/* ---------- Search & Category Filtering ---------- */
+function getFilteredPortfolios() {
+  const query = portfolioSearchQuery.trim().toLowerCase();
+  const activeCat = portfolioActiveCategory.trim().toLowerCase();
+
+  return portfolios.filter((p) => {
+    if (activeCat && activeCat !== "all") {
+      const itemCat = (p.category || "").trim().toLowerCase();
+      if (itemCat !== activeCat) return false;
+    }
+
+    if (!query) return true;
+
+    const haystack = [
+      p.title,
+      p.description,
+      p.category,
+      p.github_link,
+      p.project_link,
+      p.live_url,
+    ]
+      .filter(Boolean)
+      .join(" ")
+      .toLowerCase();
+
+    return haystack.includes(query);
+  });
+}
+
+function updatePortfolioResultCount(filteredCount, totalCount) {
+  const countEl = document.getElementById("portfolio-result-count");
+  if (!countEl) return;
+
+  const isFiltered =
+    portfolioSearchQuery.trim() !== "" || portfolioActiveCategory !== "all";
+  const noun = totalCount === 1 ? "project" : "projects";
+
+  if (!totalCount) {
+    countEl.textContent = "";
+    return;
+  }
+
+  countEl.textContent = isFiltered
+    ? `Showing ${filteredCount} of ${totalCount} ${noun}`
+    : `Showing ${totalCount} ${noun}`;
+}
+
+function renderPortfolioCategoryPills() {
+  const pillsContainer = document.getElementById("portfolio-category-pills");
+  if (!pillsContainer || !Array.isArray(portfolios) || portfolios.length === 0) return;
+
+  const seen = new Set();
+  const categories = [];
+  portfolios.forEach((p) => {
+    const raw = (p.category || "").trim();
+    const key = raw.toLowerCase();
+    if (raw && !seen.has(key)) {
+      seen.add(key);
+      categories.push(raw);
+    }
+  });
+
+  if (
+    portfolioActiveCategory !== "all" &&
+    !seen.has(portfolioActiveCategory.toLowerCase())
+  ) {
+    portfolioActiveCategory = "all";
+  }
+
+  const allActive = portfolioActiveCategory === "all";
+  pillsContainer.innerHTML =
+    `<button type="button" class="category-pill ${allActive ? "active" : ""}" data-category="all" aria-pressed="${allActive}">All</button>` +
+    categories
+      .map((cat) => {
+        const isActive =
+          portfolioActiveCategory.toLowerCase() === cat.toLowerCase();
+        return `<button type="button" class="category-pill ${isActive ? "active" : ""}" data-category="${cat}" aria-pressed="${isActive}">${cat}</button>`;
+      })
+      .join("");
+
+  pillsContainer.querySelectorAll(".category-pill").forEach((pill) => {
+    pill.addEventListener("click", () => {
+      portfolioActiveCategory = pill.dataset.category || "all";
+      renderPortfolioCategoryPills();
+      renderPortfolioCarousel();
+    });
+  });
+}
+
+function resetPortfolioFilters() {
+  portfolioSearchQuery = "";
+  portfolioActiveCategory = "all";
+
+  const searchInput = document.getElementById("portfolio-search");
+  const clearBtn = document.getElementById("portfolio-search-clear");
+  const searchBox = searchInput?.closest(".portfolio-search-box");
+
+  if (searchInput) searchInput.value = "";
+  if (clearBtn) clearBtn.hidden = true;
+  if (searchBox) searchBox.classList.remove("has-query");
+
+  renderPortfolioCategoryPills();
+  renderPortfolioCarousel();
+}
+
+function initPortfolioSearch() {
+  if (portfolioSearchInitialized) return;
+  const searchInput = document.getElementById("portfolio-search");
+  if (!searchInput) return;
+
+  portfolioSearchInitialized = true;
+  const clearBtn = document.getElementById("portfolio-search-clear");
+  const searchBox = searchInput.closest(".portfolio-search-box");
+  let debounceTimer = null;
+
+  const syncClearUI = (val) => {
+    const hasVal = val.trim().length > 0;
+    if (clearBtn) clearBtn.hidden = !hasVal;
+    if (searchBox) searchBox.classList.toggle("has-query", hasVal);
+  };
+
+  searchInput.addEventListener("input", () => {
+    const val = searchInput.value;
+    syncClearUI(val);
+    clearTimeout(debounceTimer);
+    debounceTimer = setTimeout(() => {
+      portfolioSearchQuery = val;
+      renderPortfolioCarousel();
+    }, 120);
+  });
+
+  if (clearBtn) {
+    clearBtn.addEventListener("click", () => {
+      clearTimeout(debounceTimer);
+      searchInput.value = "";
+      portfolioSearchQuery = "";
+      syncClearUI("");
+      renderPortfolioCarousel();
+      searchInput.focus();
+    });
+  }
+
+  document.addEventListener("keydown", (e) => {
+    const activeTag = document.activeElement?.tagName;
+    const isTypingElsewhere =
+      (activeTag === "INPUT" ||
+        activeTag === "TEXTAREA" ||
+        activeTag === "SELECT" ||
+        document.activeElement?.isContentEditable) &&
+      document.activeElement !== searchInput;
+
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+      e.preventDefault();
+      searchInput.focus();
+      searchInput.select();
+      return;
+    }
+
+    if (e.key === "/" && !e.ctrlKey && !e.metaKey && !e.altKey && !isTypingElsewhere && document.activeElement !== searchInput) {
+      e.preventDefault();
+      searchInput.focus();
+      return;
+    }
+
+    if (e.key === "Escape" && document.activeElement === searchInput) {
+      if (searchInput.value) {
+        clearTimeout(debounceTimer);
+        searchInput.value = "";
+        portfolioSearchQuery = "";
+        syncClearUI("");
+        renderPortfolioCarousel();
+      } else {
+        searchInput.blur();
+      }
+    }
+  });
+}
+
 /* ---------- Modern Carousel & View Tracking ---------- */
 function renderPortfolioCarousel() {
   const container = document.getElementById("portfolio-carousel");
   if (!container) return;
+
+  initPortfolioSearch();
+  renderPortfolioCategoryPills();
 
   container.className = "carousel modern-carousel";
   container.innerHTML = "";
@@ -391,11 +575,33 @@ function renderPortfolioCarousel() {
   if (dotsContainer) dotsContainer.innerHTML = "";
 
   if (!portfolios || portfolios.length === 0) {
+    updatePortfolioResultCount(0, 0);
     container.innerHTML = `
       <div style="padding: 2rem; color: #94a3b8; text-align: center; width: 100%;">
         No portfolio projects found.
       </div>
     `;
+    return;
+  }
+
+  const filteredPortfolios = getFilteredPortfolios();
+  updatePortfolioResultCount(filteredPortfolios.length, portfolios.length);
+
+  if (filteredPortfolios.length === 0) {
+    container.innerHTML = `
+      <div class="portfolio-empty-state" id="portfolio-empty-state">
+        <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="11" cy="11" r="8"></circle>
+          <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+        </svg>
+        <p>No projects match your search</p>
+        <p class="portfolio-empty-subtext">Try another keyword or clear your active category filter.</p>
+        <button type="button" class="reset-filters-btn" id="reset-portfolio-filters">Reset Filters</button>
+      </div>
+    `;
+    const resetBtn = document.getElementById("reset-portfolio-filters");
+    resetBtn?.addEventListener("click", resetPortfolioFilters);
+    initPortfolioViewToggle();
     return;
   }
 
@@ -425,7 +631,7 @@ function renderPortfolioCarousel() {
     { threshold: 0.55 }
   );
 
-  portfolios.forEach((p, idx) => {
+  filteredPortfolios.forEach((p, idx) => {
     // Populate fallback select if present
     if (select) {
       select.insertAdjacentHTML(
@@ -542,13 +748,17 @@ function setupModernCarouselControls(container, dotsContainer) {
     return firstCard.offsetWidth + gap;
   };
 
-  btnPrev?.addEventListener("click", () => {
-    container.scrollBy({ left: -getScrollDistance(), behavior: "smooth" });
-  });
+  if (btnPrev) {
+    btnPrev.onclick = () => {
+      container.scrollBy({ left: -getScrollDistance(), behavior: "smooth" });
+    };
+  }
 
-  btnNext?.addEventListener("click", () => {
-    container.scrollBy({ left: getScrollDistance(), behavior: "smooth" });
-  });
+  if (btnNext) {
+    btnNext.onclick = () => {
+      container.scrollBy({ left: getScrollDistance(), behavior: "smooth" });
+    };
+  }
 
   // Kinetic active dot sync on scroll
   if (dotsContainer) {
