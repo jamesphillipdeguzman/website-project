@@ -1828,10 +1828,104 @@ input[type="email"] {
 /* Bottom Bar */
 .footer-bottom {
   border-top: 1px solid var(--border-soft);
-  padding: 1rem;
+  padding: 1rem 1.25rem;
   text-align: center;
   font-size: 0.85rem;
   color: var(--text-muted);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.footer-visitors {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.3rem 0.75rem;
+  margin-top: 0.15rem;
+  border-radius: 9999px;
+  background: rgba(15, 23, 42, 0.55);
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  color: #94a3b8;
+  font-size: 0.78rem;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  opacity: 0;
+  transform: translateY(3px);
+  transition: opacity 0.4s ease, transform 0.4s ease, border-color 0.25s ease;
+}
+
+.footer-visitors.is-visible {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.footer-visitors:hover {
+  border-color: rgba(56, 189, 248, 0.35);
+  color: #cbd5e1;
+}
+
+.footer-visitors-icon {
+  color: #38bdf8;
+  flex-shrink: 0;
+}
+
+/* Portfolio Skeleton Loaders (prevent CLS when no cache) */
+.skeleton-card {
+  pointer-events: none;
+}
+
+.skeleton-box,
+.skeleton-line {
+  background: linear-gradient(
+    90deg,
+    rgba(30, 41, 59, 0.75) 25%,
+    rgba(51, 65, 85, 0.65) 50%,
+    rgba(30, 41, 59, 0.75) 75%
+  );
+  background-size: 200% 100%;
+  animation: skeletonShimmer 1.4s ease-in-out infinite;
+  border-radius: 8px;
+}
+
+.skeleton-box {
+  width: 100%;
+  height: 200px;
+}
+
+.skeleton-line {
+  height: 14px;
+  margin-bottom: 0.65rem;
+}
+
+.skeleton-title {
+  width: 65%;
+  height: 20px;
+  margin-bottom: 0.9rem;
+}
+
+.skeleton-desc {
+  width: 100%;
+}
+
+.skeleton-desc.short {
+  width: 78%;
+}
+
+.skeleton-btn {
+  width: 110px;
+  height: 36px;
+  border-radius: 9999px;
+}
+
+@keyframes skeletonShimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
 }
 
 /* ================== AETHER MODAL & DIALOGS ================== */

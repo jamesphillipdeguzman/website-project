@@ -382,14 +382,35 @@ export async function handleQuotes(req, res) {
   }
 }
 
+let siteVisitsInitialized = false;
+
+async function ensureSiteVisitsTable() {
+  if (siteVisitsInitialized || !sql) return;
+  await sql`
+    CREATE TABLE IF NOT EXISTS site_visits (
+      id INTEGER PRIMARY KEY,
+      count INTEGER NOT NULL DEFAULT 0,
+      updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    );
+  `;
+  // Seed row id=1 from existing visits table if not already present
+  await sql`
+    INSERT INTO site_visits (id, count)
+    SELECT 1, COALESCE((SELECT COUNT(*)::int FROM visits), 0)
+    WHERE NOT EXISTS (SELECT 1 FROM site_visits WHERE id = 1);
+  `;
+  siteVisitsInitialized = true;
+}
+
 /**
  * Handle POST /api/record-visit
- * Records real page visit in Neon visits table
+ * Atomically increments global visitor counter in site_visits table
  */
 export async function handleRecordVisit(req, res) {
   res.setHeader("Access-Control-Allow-Origin", "*");
   res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
   res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+  res.setHeader("Cache-Control", "no-store");
 
   if (req.method === "OPTIONS") {
     return res.status(204).end();
@@ -410,43 +431,35 @@ export async function handleRecordVisit(req, res) {
       (role && role.toLowerCase() === "admin");
     const allowAdminTracking = body?.allowAdminTracking === true || body?.allowAdminTracking === "true";
 
-    // Safeguard: do not insert admin visit unless explicitly opted in
+    if (!sql) {
+      return res.status(200).json({ success: true, count: 0 });
+    }
+
+    await ensureSiteVisitsTable();
+
+    // Safeguard: do not increment for admin unless explicitly opted in, but still return current count
     if (isAdmin && !allowAdminTracking) {
-      return res.status(200).json({ success: true, message: "Admin visit tracking suppressed." });
+      const rows = await sql`SELECT count FROM site_visits WHERE id = 1;`;
+      return res.status(200).json({
+        success: true,
+        suppressed: true,
+        count: Number(rows[0]?.count ?? 0),
+        message: "Admin visit tracking suppressed.",
+      });
     }
 
-    const page = body?.page || req.url || "home";
-    const rawIp = req.headers["x-forwarded-for"] || req.socket?.remoteAddress || "unknown";
-    const ip = String(rawIp).split(",")[0].trim();
+    const rows = await sql`
+      INSERT INTO site_visits (id, count, updated_at)
+      VALUES (1, 1, NOW())
+      ON CONFLICT (id)
+      DO UPDATE SET count = site_visits.count + 1, updated_at = NOW()
+      RETURNING count;
+    `;
 
-    const connectionString = getCleanDatabaseUrl(
-      process.env.DATABASE_URL || process.env.NETLIFY_DATABASE_URL
-    );
-
-    if (connectionString) {
-      const client = new Client({ connectionString });
-      await client.connect();
-
-      try {
-        await client.query(`
-          CREATE TABLE IF NOT EXISTS visits (
-            id SERIAL PRIMARY KEY,
-            page VARCHAR(255),
-            ip VARCHAR(100),
-            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-          )
-        `);
-
-        await client.query(
-          "INSERT INTO visits (page, ip) VALUES ($1, $2)",
-          [page, ip]
-        );
-      } finally {
-        await client.end();
-      }
-    }
-
-    return res.status(200).json({ success: true });
+    return res.status(200).json({
+      success: true,
+      count: Number(rows[0]?.count ?? 0),
+    });
   } catch (err) {
     console.error("Error recording visit:", err);
     return res.status(200).json({ success: false, error: err.message });
@@ -455,44 +468,26 @@ export async function handleRecordVisit(req, res) {
 
 /**
  * Handle GET /api/get-visit-count
- * Queries actual count from visits table
+ * Queries global visitor total from site_visits table
  */
 export async function handleGetVisitCount(req, res) {
   res.setHeader("Access-Control-Allow-Origin", "*");
   res.setHeader("Access-Control-Allow-Methods", "GET, OPTIONS");
   res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+  res.setHeader("Cache-Control", "no-store");
 
   if (req.method === "OPTIONS") {
     return res.status(204).end();
   }
 
   try {
-    const connectionString = getCleanDatabaseUrl(
-      process.env.DATABASE_URL || process.env.NETLIFY_DATABASE_URL
-    );
-
-    if (connectionString) {
-      const client = new Client({ connectionString });
-      await client.connect();
-
-      try {
-        await client.query(`
-          CREATE TABLE IF NOT EXISTS visits (
-            id SERIAL PRIMARY KEY,
-            page VARCHAR(255),
-            ip VARCHAR(100),
-            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-          )
-        `);
-
-        const { rows } = await client.query("SELECT COUNT(*)::int AS count FROM visits");
-        return res.status(200).json({ count: rows[0]?.count || 0 });
-      } finally {
-        await client.end();
-      }
+    if (!sql) {
+      return res.status(200).json({ count: 0 });
     }
 
-    return res.status(200).json({ count: 0 });
+    await ensureSiteVisitsTable();
+    const rows = await sql`SELECT count FROM site_visits WHERE id = 1;`;
+    return res.status(200).json({ count: Number(rows[0]?.count ?? 0) });
   } catch (err) {
     console.error("Error getting visit count:", err);
     return res.status(200).json({ count: 0 });

@@ -9,7 +9,20 @@ import staticPortfolios from "./portfolios-data.mjs";
    CONSTANTS
 ====================================================== */
 const PLACEHOLDER_IMAGE = "/images/project-images/no-image-placeholder.webp";
+const PORTFOLIO_CACHE_KEY = "portfolio_cache_v1";
+const PORTFOLIO_CACHE_FRESH_MS = 30 * 1000; // Skip redundant re-fetch within 30s
+const PORTFOLIO_CACHE_MAX_AGE_MS = 24 * 60 * 60 * 1000; // 24h max stale cache
 let portfolios = [];
+
+function optimizeImageUrl(url) {
+  if (!url || typeof url !== "string") return PLACEHOLDER_IMAGE;
+  if (url.includes("res.cloudinary.com") && url.includes("/image/upload/")) {
+    if (!url.includes("/f_auto") && !url.includes("/q_auto")) {
+      return url.replace("/image/upload/", "/image/upload/f_auto,q_auto,w_800,c_limit/");
+    }
+  }
+  return url;
+}
 
 /* ======================================================
    AUTH
@@ -112,37 +125,176 @@ function createConfetti(num = 30) {
 }
 
 /* ======================================================
-   PORTFOLIOS
+   PORTFOLIOS (Stale-While-Revalidate + Skeletons)
 ====================================================== */
+function getCachedPortfolios() {
+  try {
+    const raw = localStorage.getItem(PORTFOLIO_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || !Array.isArray(parsed.data) || parsed.data.length === 0) return null;
+    if (Date.now() - (parsed.timestamp || 0) > PORTFOLIO_CACHE_MAX_AGE_MS) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function setCachedPortfolios(data) {
+  try {
+    if (!Array.isArray(data) || data.length === 0) return;
+    localStorage.setItem(
+      PORTFOLIO_CACHE_KEY,
+      JSON.stringify({ data, timestamp: Date.now() })
+    );
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function getStaticFallbackPortfolios() {
+  if (!Array.isArray(staticPortfolios) || staticPortfolios.length === 0) return [];
+  return staticPortfolios.map((item, idx) => ({
+    id: item.id || idx + 1,
+    title: item.pTitle || item.title || "Project",
+    description: item.description || "",
+    category: item.category || "PROJECT",
+    image_url: item.sourceImg || item.image_url || PLACEHOLDER_IMAGE,
+    project_link: item.imageURL || item.project_link || "#",
+    github_link: item.github_link || "",
+    views: item.views || 0,
+  }));
+}
+
+function renderPortfolioSkeletons(count = 3) {
+  const container = document.getElementById("portfolio-carousel");
+  if (!container) return;
+
+  container.className = "carousel modern-carousel";
+  container.innerHTML = Array.from({ length: count })
+    .map(
+      () => `
+      <article class="card modern-portfolio-card portfolio-card skeleton-card" aria-hidden="true">
+        <div class="card-media-wrapper skeleton-box"></div>
+        <div class="databox modern-databox">
+          <div class="card-info-wrap">
+            <div class="skeleton-line skeleton-title"></div>
+            <div class="skeleton-line skeleton-desc"></div>
+            <div class="skeleton-line skeleton-desc short"></div>
+          </div>
+          <div class="card-actions-col">
+            <div class="skeleton-line skeleton-btn"></div>
+          </div>
+        </div>
+      </article>`
+    )
+    .join("");
+}
+
+function hasStructuralPortfolioChange(prevList, nextList) {
+  if (!Array.isArray(prevList) || !Array.isArray(nextList)) return true;
+  if (prevList.length !== nextList.length) return true;
+  for (let i = 0; i < prevList.length; i++) {
+    const a = prevList[i];
+    const b = nextList[i];
+    if (
+      String(a.id) !== String(b.id) ||
+      a.title !== b.title ||
+      a.description !== b.description ||
+      a.category !== b.category ||
+      a.image_url !== b.image_url ||
+      a.project_link !== b.project_link ||
+      a.github_link !== b.github_link
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function updatePortfolioViewsInPlace(nextList) {
+  const container = document.getElementById("portfolio-carousel");
+  if (!container) return;
+  nextList.forEach((p) => {
+    const card = container.querySelector(`.portfolio-card[data-id="${p.id}"]`);
+    const viewsEl = card?.querySelector(".views");
+    if (viewsEl) {
+      const n = Number(p.views) || 0;
+      viewsEl.textContent = `${n} views`;
+    }
+  });
+}
+
+function renderAllPortfolioViews() {
+  renderPortfolioCarousel();
+  renderPortfolioDropdown();
+  renderPortfolioEditor();
+}
+
 async function loadPortfolios() {
+  const needsPortfolios = Boolean(
+    document.getElementById("portfolio-carousel") ||
+      document.getElementById("my-portfolios") ||
+      document.getElementById("dynamic-product") ||
+      document.getElementById("portfolio-selector")
+  );
+  if (!needsPortfolios) return;
+
+  const cached = getCachedPortfolios();
+  const hasCached = Boolean(cached);
+
+  if (hasCached) {
+    // 1. Instant render from localStorage cache
+    portfolios = cached.data;
+    renderAllPortfolioViews();
+
+    // Skip network re-fetch if cache is still very fresh
+    if (Date.now() - (cached.timestamp || 0) < PORTFOLIO_CACHE_FRESH_MS) {
+      return;
+    }
+  } else {
+    // Show skeleton loaders only when no cached data is available
+    renderPortfolioSkeletons(3);
+  }
+
+  // 2. Stale-while-revalidate background fetch
   try {
     const res = await fetch("/api/get-portfolios");
-    if (res.ok) {
-      const data = await res.json();
-      if (Array.isArray(data) && data.length > 0) {
-        portfolios = data;
-      }
-    } else {
+    if (!res.ok) {
       console.warn("Portfolio fetch returned status:", res.status);
+      if (!hasCached) {
+        portfolios = getStaticFallbackPortfolios();
+        renderAllPortfolioViews();
+      }
+      return;
+    }
+
+    const data = await res.json();
+    if (Array.isArray(data) && data.length > 0) {
+      setCachedPortfolios(data);
+      if (!hasCached) {
+        portfolios = data;
+        renderAllPortfolioViews();
+      } else if (hasStructuralPortfolioChange(portfolios, data)) {
+        const container = document.getElementById("portfolio-carousel");
+        const prevScroll = container ? container.scrollLeft : 0;
+        portfolios = data;
+        renderAllPortfolioViews();
+        if (container) container.scrollLeft = prevScroll;
+      } else {
+        portfolios = data;
+        updatePortfolioViewsInPlace(data);
+      }
+    } else if (!hasCached) {
+      portfolios = getStaticFallbackPortfolios();
+      renderAllPortfolioViews();
     }
   } catch (err) {
     console.error("❌ Portfolio load error:", err);
-  } finally {
-    if ((!portfolios || portfolios.length === 0) && Array.isArray(staticPortfolios) && staticPortfolios.length > 0) {
-      portfolios = staticPortfolios.map((item, idx) => ({
-        id: item.id || idx + 1,
-        title: item.pTitle || item.title || "Project",
-        description: item.description || "",
-        category: item.category || "PROJECT",
-        image_url: item.sourceImg || item.image_url || PLACEHOLDER_IMAGE,
-        project_link: item.imageURL || item.project_link || "#",
-        github_link: item.github_link || "",
-        views: item.views || 0,
-      }));
+    if (!hasCached) {
+      portfolios = getStaticFallbackPortfolios();
+      renderAllPortfolioViews();
     }
-    renderPortfolioCarousel();
-    renderPortfolioDropdown();
-    renderPortfolioEditor();
   }
 }
 
@@ -163,12 +315,19 @@ async function incrementProjectView(projectId, badgeEl) {
     });
     if (res.ok) {
       const data = await res.json();
-      if (badgeEl && typeof data.views === 'number') {
-        const countSpan = badgeEl.querySelector?.('.views, .count, .views-count');
-        if (countSpan && countSpan !== badgeEl) {
-          countSpan.textContent = `${data.views} views`;
-        } else {
-          badgeEl.textContent = `${data.views} views`;
+      if (typeof data.views === 'number') {
+        const target = portfolios.find((p) => String(p.id) === String(projectId));
+        if (target) {
+          target.views = data.views;
+          setCachedPortfolios(portfolios);
+        }
+        if (badgeEl) {
+          const countSpan = badgeEl.querySelector?.('.views, .count, .views-count');
+          if (countSpan && countSpan !== badgeEl) {
+            countSpan.textContent = `${data.views} views`;
+          } else {
+            badgeEl.textContent = `${data.views} views`;
+          }
         }
       }
     }
@@ -296,10 +455,13 @@ function renderPortfolioCarousel() {
       `
       : "";
 
+    const imgSrc = optimizeImageUrl(p.image_url || PLACEHOLDER_IMAGE);
+    const imgLoading = idx < 2 ? 'loading="eager" fetchpriority="high"' : 'loading="lazy"';
+
     card.innerHTML = `
       <div class="card-media-wrapper">
         <a href="${p.project_link || '#'}" target="_blank" rel="noopener noreferrer" class="card-image-link" aria-label="Visit ${p.title}">
-          <img src="${p.image_url || PLACEHOLDER_IMAGE}" alt="${p.title}" loading="lazy" class="portfolio-card-img" />
+          <img src="${imgSrc}" alt="${p.title}" ${imgLoading} decoding="async" width="400" height="240" class="portfolio-card-img" />
           <div class="card-image-overlay"></div>
         </a>
       </div>
@@ -965,7 +1127,49 @@ function captureAnalyticsEvent(eventName = "pageview", eventType = "navigation")
   }).catch((err) => console.debug("Analytics log error:", err));
 }
 
-// ===== Global Page Visit Tracking =====
+// ===== Global Page Visit Tracking & Footer Visitors Counter =====
+const VISIT_SESSION_KEY = "site_visit_counted_v1";
+
+function ensureFooterVisitorsElement() {
+  let el = document.getElementById("footer-visitors");
+  if (el) return el;
+
+  const footerBottom = document.querySelector(".footer-bottom");
+  if (!footerBottom) return null;
+
+  el = document.createElement("div");
+  el.id = "footer-visitors";
+  el.className = "footer-visitors";
+  el.setAttribute("aria-live", "polite");
+  el.innerHTML = `
+    <svg class="footer-visitors-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+      <circle cx="12" cy="12" r="3"></circle>
+    </svg>
+    <span class="footer-visitors-count" id="global-visitor-count"></span>
+  `;
+  footerBottom.appendChild(el);
+  return el;
+}
+
+function renderGlobalVisitorCount(count) {
+  const numericCount = Number(count);
+  if (!Number.isFinite(numericCount) || numericCount < 0) return;
+
+  const dashboardCountEl = document.getElementById("visit-count");
+  if (dashboardCountEl) {
+    dashboardCountEl.textContent = numericCount.toLocaleString("en-US");
+  }
+
+  const wrapper = ensureFooterVisitorsElement();
+  const countSpan = wrapper?.querySelector("#global-visitor-count") || document.getElementById("global-visitor-count");
+  if (wrapper && countSpan) {
+    const label = numericCount === 1 ? "Visitor" : "Visitors";
+    countSpan.textContent = `${numericCount.toLocaleString("en-US")} ${label}`;
+    wrapper.classList.add("is-visible");
+  }
+}
+
 async function trackVisit() {
   try {
     const user = JSON.parse(localStorage.getItem("user") || "{}");
@@ -979,35 +1183,38 @@ async function trackVisit() {
       localStorage.getItem("track_admin_activity") === "true" ||
       localStorage.getItem("trackAdmin") === "true";
 
-    const updateCountEl = async () => {
-      const countEl = document.getElementById("visit-count");
-      if (countEl) {
-        const res = await fetch("/api/get-visit-count");
-        if (res.ok) {
-          const data = await res.json();
-          countEl.textContent = data.count;
+    const alreadyCounted = sessionStorage.getItem(VISIT_SESSION_KEY) === "1";
+    const shouldSuppressAdmin = isAdmin && !allowAdminTracking;
+
+    if (!alreadyCounted && !shouldSuppressAdmin) {
+      sessionStorage.setItem(VISIT_SESSION_KEY, "1");
+      const res = await fetch("/api/record-visit", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          page: window.location.pathname,
+          name: userName || "Anonymous",
+          role: userRole || "Guest",
+          allowAdminTracking,
+        }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (typeof data.count === "number") {
+          renderGlobalVisitorCount(data.count);
+          return;
         }
       }
-    };
-
-    // Do not track admin visit unless opted in
-    if (isAdmin && !allowAdminTracking) {
-      await updateCountEl();
-      return;
     }
 
-    await fetch("/api/record-visit", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        page: window.location.pathname,
-        name: userName || "Anonymous",
-        role: userRole || "Guest",
-        allowAdminTracking,
-      }),
-    });
-
-    await updateCountEl();
+    // Fetch latest global total even when this session has already been counted
+    const res = await fetch("/api/get-visit-count", { cache: "no-store" });
+    if (res.ok) {
+      const data = await res.json();
+      if (typeof data.count === "number") {
+        renderGlobalVisitorCount(data.count);
+      }
+    }
   } catch (err) {
     console.warn("Visit tracking blip:", err);
   }
@@ -1151,7 +1358,7 @@ async function init() {
   setupQuoteForm();
   trackVisit();
   captureAnalyticsEvent();
-  await loadPortfolios();
+  loadPortfolios();
   const params = new URLSearchParams(window.location.search);
   if (params.get("new") === "true") resetPortfolioForm();
   setupAddNewPortfolioButton();

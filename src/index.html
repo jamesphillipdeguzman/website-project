@@ -10,8 +10,14 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link
-        href="https://fonts.googleapis.com/css2?family=Roboto:wght@300;400;500;700&family=Poppins:wght@300;400;600;700&display=swap"
-        rel="stylesheet">
+        href="https://fonts.googleapis.com/css2?family=Roboto:wght@300;400;500;700&family=Poppins:wght@400;600;700&display=swap"
+        rel="stylesheet" media="print" onload="this.media='all'">
+    <noscript>
+        <link
+            href="https://fonts.googleapis.com/css2?family=Roboto:wght@300;400;500;700&family=Poppins:wght@400;600;700&display=swap"
+            rel="stylesheet">
+    </noscript>
+    <link rel="preload" href="/css/base.css" as="style">
     <link rel="stylesheet" href="/css/normalize.css">
     <link rel="stylesheet" href="/css/base.css">
     <link rel="icon" href="images/project-images/favicon_io/favicon2.ico" type="image/x-icon">
@@ -105,7 +111,7 @@
                     </h1>
                     <div class="profile-wrapper">
                         <div class="profile">
-                            <img src="images/jamesphillip.png" alt="profile of besys tech" width="300" height="400">
+                            <img src="images/jamesphillip.png" alt="profile of besys tech" width="300" height="400" fetchpriority="high" decoding="async">
 
                         </div>
                         <p><strong>James Phillip De Guzman</strong></p>
@@ -178,6 +184,14 @@
 
                 <div class="footer-text">
                     <p class="lastmodified">Last Modified: <span id="lastModified"></span></p>
+                </div>
+
+                <div class="footer-visitors" id="footer-visitors" aria-live="polite">
+                    <svg class="footer-visitors-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+                        <circle cx="12" cy="12" r="3"></circle>
+                    </svg>
+                    <span class="footer-visitors-count" id="global-visitor-count"></span>
                 </div>
             </div>
         </footer>

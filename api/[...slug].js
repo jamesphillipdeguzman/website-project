@@ -138,7 +138,7 @@ export default async function handler(req, res) {
       return handleGetVisitCount(req, res);
 
     case "increment-visit":
-      return handleIncrementVisit(req, res);
+      return handleRecordVisit(req, res);
 
     case "analytics": {
       if (req.method === "DELETE") {
@@ -150,7 +150,7 @@ export default async function handler(req, res) {
       if (action === "visit-count" || action === "get-visit-count" || action === "count")
         return handleGetVisitCount(req, res);
       if (action === "increment-visit" || action === "increment")
-        return handleIncrementVisit(req, res);
+        return handleRecordVisit(req, res);
       if (action === "record-event" || action === "track" || action === "track-event" || req.method === "POST")
         return handleRecordEvent(req, res);
       return handleGetAnalytics(req, res);

@@ -293,38 +293,21 @@ export async function handleGetPortfolios(req, res) {
     return res.status(405).send("Method Not Allowed");
   }
 
-  const cleanUrl = getCleanDatabaseUrl(process.env.DATABASE_URL || process.env.NETLIFY_DATABASE_URL);
+  res.setHeader("Cache-Control", "public, s-maxage=60, stale-while-revalidate=300");
 
-  if (!cleanUrl) {
+  if (!sql) {
     console.error("Database connection failure: No DATABASE_URL configured. Serving DEFAULT_PORTFOLIOS fallback.");
     return res.status(200).json(DEFAULT_PORTFOLIOS);
   }
 
-  let client;
   try {
-    client = new Client({ connectionString: cleanUrl });
-    await client.connect();
-
-    // Ensure columns exist if not already present in the database
-    try {
-      await client.query("ALTER TABLE portfolios ADD COLUMN IF NOT EXISTS live_url VARCHAR(500);");
-      await client.query("ALTER TABLE portfolios ADD COLUMN IF NOT EXISTS github_url VARCHAR(500);");
-      await client.query("ALTER TABLE portfolios ADD COLUMN IF NOT EXISTS project_link VARCHAR(500);");
-      await client.query("ALTER TABLE portfolios ADD COLUMN IF NOT EXISTS github_link VARCHAR(500);");
-      await client.query("ALTER TABLE portfolios ADD COLUMN IF NOT EXISTS views INTEGER DEFAULT 0;");
-      await client.query("UPDATE portfolios SET live_url = project_link WHERE live_url IS NULL AND project_link IS NOT NULL;");
-      await client.query("UPDATE portfolios SET github_url = github_link WHERE github_url IS NULL AND github_link IS NOT NULL;");
-    } catch {
-      // Ignore if column already exists or user has restricted permissions
-    }
-
-    const result = await client.query(`
-      SELECT id, title, description, category, image_url, live_url, github_url, COALESCE(views, 0) AS views 
-      FROM portfolios 
+    const resultRows = await sql`
+      SELECT id, title, description, category, image_url, live_url, github_url, COALESCE(views, 0) AS views
+      FROM portfolios
       ORDER BY id DESC;
-    `);
+    `;
 
-    const rows = (result.rows || []).map((row) => ({
+    const rows = (resultRows || []).map((row) => ({
       ...row,
       project_link: row.project_link || row.live_url || "#",
       live_url: row.live_url || row.project_link || "#",
@@ -341,14 +324,7 @@ export async function handleGetPortfolios(req, res) {
     return res.status(200).json(rows);
   } catch (err) {
     console.error("Database connection failure / fetch error:", err);
-    // Return fallback static data so UI cards always render
     return res.status(200).json(DEFAULT_PORTFOLIOS);
-  } finally {
-    if (client) {
-      try {
-        await client.end();
-      } catch { }
-    }
   }
 }
 
@@ -371,46 +347,30 @@ export async function handleIncrementPortfolioView(req, res) {
     return res.status(400).json({ error: "Missing portfolio id" });
   }
 
-  const cleanUrl = getCleanDatabaseUrl(process.env.DATABASE_URL || process.env.NETLIFY_DATABASE_URL);
-  if (!cleanUrl) {
+  if (!sql) {
     console.error("Database connection failure: No DATABASE_URL configured for view increment.");
     return res.status(200).json({ success: true, views: 1 });
   }
 
-  let client;
   try {
-    client = new Client({ connectionString: cleanUrl });
-    await client.connect();
-
-    try {
-      await client.query("ALTER TABLE portfolios ADD COLUMN IF NOT EXISTS views INTEGER DEFAULT 0;");
-    } catch { }
-
     const numericId = Number(id);
     const targetId = isNaN(numericId) ? id : numericId;
 
-    const { rows } = await client.query(
-      `UPDATE portfolios 
-       SET views = COALESCE(views, 0) + 1 
-       WHERE id = $1 
-       RETURNING views;`,
-      [targetId]
-    );
+    const rows = await sql`
+      UPDATE portfolios
+      SET views = COALESCE(views, 0) + 1
+      WHERE id = ${targetId}
+      RETURNING views;
+    `;
 
     const views = rows && rows.length > 0 ? Number(rows[0].views) : 1;
     return res.status(200).json({
       success: true,
-      views: views,
+      views,
     });
   } catch (err) {
     console.error("Increment portfolio view error:", err);
     return res.status(200).json({ success: true, views: 1 });
-  } finally {
-    if (client) {
-      try {
-        await client.end();
-      } catch { }
-    }
   }
 }
 
