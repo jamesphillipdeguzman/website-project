@@ -733,9 +733,25 @@ function loadPortfolioIntoForm(p) {
 
   form.name.value = p.title || "";
   form.description.value = p.description || "";
-  form.category.value = p.category || "";
-  form.url.value = p.project_link || "";
-  form.github.value = p.github_link || "";
+
+  const categoryVal = (p.category || "").trim();
+  if (categoryVal && form.category) {
+    const hasOption = Array.from(form.category.options).some(
+      (opt) => opt.value === categoryVal
+    );
+    if (!hasOption) {
+      const opt = document.createElement("option");
+      opt.value = categoryVal;
+      opt.textContent = categoryVal;
+      form.category.appendChild(opt);
+    }
+    form.category.value = categoryVal;
+  } else if (form.category) {
+    form.category.value = "";
+  }
+
+  form.url.value = p.project_link && p.project_link !== "#" ? p.project_link : "";
+  form.github.value = p.github_link && p.github_link !== "#" ? p.github_link : "";
 
   if (preview) {
     preview.src = p.image_url || PLACEHOLDER_IMAGE;

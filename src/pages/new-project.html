@@ -87,8 +87,8 @@
             <select id="portfolio-selector">
                 <option value="new">➕ Create New Portfolio</option>
             </select>
-            <button class="btn-primary" id="top-save-portfolio-btn" type="submit">Save Portfolio</button>
-            <p id="status"></p>
+            <button class="btn-primary" id="top-save-portfolio-btn" type="button">Save Portfolio</button>
+            <p id="status" aria-live="polite"></p>
         </div>
 
         <hr />
@@ -97,7 +97,7 @@
         <main class="form-page">
             <h1 id="select-project">Add New Portfolio</h1>
 
-            <form id="portfolio-form" enctype="multipart/form-data">
+            <form id="portfolio-form" enctype="multipart/form-data" novalidate>
                 <div class="form-group">
                     <label>Project Name</label>
                     <input type="text" name="name" placeholder="e.g., My Personal Portfolio Website" required>

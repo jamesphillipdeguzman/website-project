@@ -1,8 +1,17 @@
 import { sql, getCleanDatabaseUrl } from "../lib/db.js";
 import { Client } from "@neondatabase/serverless";
+import { v2 as cloudinary } from "cloudinary";
 import dotenv from "dotenv";
 
 dotenv.config();
+
+if (process.env.CLOUDINARY_CLOUD_NAME && process.env.CLOUDINARY_API_KEY && process.env.CLOUDINARY_API_SECRET) {
+  cloudinary.config({
+    cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
+    api_key: process.env.CLOUDINARY_API_KEY,
+    api_secret: process.env.CLOUDINARY_API_SECRET,
+  });
+}
 
 export const DEFAULT_PORTFOLIOS = [
   {
@@ -466,6 +475,55 @@ export async function handleCreatePortfolio(req, res) {
 }
 
 /**
+ * Handle POST /api/upload-image
+ * Uploads a base64/data-URI image to Cloudinary and returns secure_url
+ */
+export async function handleUploadImage(req, res) {
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
+  res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+
+  if (req.method === "OPTIONS") {
+    return res.status(204).end();
+  }
+
+  if (req.method !== "POST") {
+    return res.status(405).json({ error: "Method Not Allowed" });
+  }
+
+  try {
+    if (!process.env.CLOUDINARY_CLOUD_NAME && !process.env.CLOUDINARY_URL) {
+      return res.status(500).json({ error: "Cloudinary credentials are not configured on the server." });
+    }
+
+    const body = typeof req.body === "string" ? JSON.parse(req.body) : (req.body || {});
+    const imageData = body.image || body.dataUri || body.file;
+
+    if (!imageData || typeof imageData !== "string") {
+      return res.status(400).json({ error: "Missing image payload." });
+    }
+
+    if (!imageData.startsWith("data:image/")) {
+      return res.status(400).json({ error: "Invalid image format. Expected base64 data URI." });
+    }
+
+    const result = await cloudinary.uploader.upload(imageData, {
+      folder: "besystech/portfolios",
+      resource_type: "image",
+    });
+
+    return res.status(200).json({
+      success: true,
+      secure_url: result.secure_url,
+      public_id: result.public_id,
+    });
+  } catch (err) {
+    console.error("Cloudinary upload error:", err);
+    return res.status(500).json({ error: err.message || "Image upload failed." });
+  }
+}
+
+/**
  * Handle updatePortfolio / savePortfolio
  */
 export async function handleUpdatePortfolio(req, res) {
@@ -485,7 +543,7 @@ export async function handleUpdatePortfolio(req, res) {
 
     const liveUrl = (body.project_link || body.live_url || "#").trim();
     const githubUrl = (body.github_link || body.github_url || "#").trim();
-    const imageUrl = (body.image_url || body.sourceImg || "/images/project-images/no-image-placeholder.webp").trim();
+    const rawImageUrl = (body.image_url || body.sourceImg || "").trim();
     const title = body.title?.trim();
     const description = body.description?.trim() || "";
     const category = body.category?.trim() || "OTHER";
@@ -496,8 +554,7 @@ export async function handleUpdatePortfolio(req, res) {
       });
     }
 
-    const cleanUrl = getCleanDatabaseUrl(process.env.DATABASE_URL || process.env.NETLIFY_DATABASE_URL);
-    if (!cleanUrl) {
+    if (!sql) {
       return res.status(200).json({
         message: "Portfolio updated (mock)",
         portfolio: {
@@ -509,51 +566,36 @@ export async function handleUpdatePortfolio(req, res) {
           project_link: liveUrl,
           github_url: githubUrl,
           github_link: githubUrl,
-          image_url: imageUrl,
+          image_url: rawImageUrl || "/images/project-images/no-image-placeholder.webp",
         },
       });
     }
 
-    const client = new Client({ connectionString: cleanUrl });
-    await client.connect();
+    const numericId = Number(id);
+    const targetId = isNaN(numericId) ? id : numericId;
 
-    try {
-      try {
-        await client.query("ALTER TABLE portfolios ADD COLUMN IF NOT EXISTS live_url VARCHAR(500);");
-        await client.query("ALTER TABLE portfolios ADD COLUMN IF NOT EXISTS project_link VARCHAR(500);");
-        await client.query("ALTER TABLE portfolios ADD COLUMN IF NOT EXISTS github_url VARCHAR(500);");
-        await client.query("ALTER TABLE portfolios ADD COLUMN IF NOT EXISTS github_link VARCHAR(500);");
-        await client.query("ALTER TABLE portfolios ADD COLUMN IF NOT EXISTS image_url VARCHAR(500);");
-      } catch { }
+    const rows = await sql`
+      UPDATE portfolios
+      SET title = ${title},
+          description = ${description},
+          category = ${category},
+          live_url = ${liveUrl},
+          project_link = ${liveUrl},
+          github_url = ${githubUrl},
+          github_link = ${githubUrl},
+          image_url = COALESCE(NULLIF(${rawImageUrl}, ''), image_url)
+      WHERE id = ${targetId}
+      RETURNING *;
+    `;
 
-      const result = await client.query(
-        `
-        UPDATE portfolios 
-        SET title = $1, 
-            description = $2, 
-            category = $3, 
-            live_url = $4, 
-            project_link = $4, 
-            github_url = $5, 
-            github_link = $5, 
-            image_url = $6
-        WHERE id = $7
-        RETURNING *;
-        `,
-        [title, description, category, liveUrl, githubUrl, imageUrl, id]
-      );
-
-      if (!result.rows || result.rows.length === 0) {
-        return res.status(404).json({ error: "Portfolio not found" });
-      }
-
-      return res.status(200).json({
-        message: "Portfolio updated successfully",
-        portfolio: result.rows[0],
-      });
-    } finally {
-      await client.end();
+    if (!rows || rows.length === 0) {
+      return res.status(404).json({ error: "Portfolio not found" });
     }
+
+    return res.status(200).json({
+      message: "Portfolio updated successfully",
+      portfolio: rows[0],
+    });
   } catch (error) {
     console.error("Portfolio update error:", error);
     return res.status(500).json({ error: error.message });

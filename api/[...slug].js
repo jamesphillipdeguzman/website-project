@@ -15,6 +15,7 @@ import {
   handleGetPortfolios,
   handleCreatePortfolio,
   handleUpdatePortfolio,
+  handleUploadImage,
   handleLastProject,
   handleIncrementPortfolioView,
 } from "../src/server/portfolios.js";
@@ -97,6 +98,10 @@ export default async function handler(req, res) {
     case "saveportfolio":
     case "save-portfolio":
       return handleUpdatePortfolio(req, res);
+
+    case "upload-image":
+    case "uploadimage":
+      return handleUploadImage(req, res);
 
     case "last-project":
       return handleLastProject(req, res);
